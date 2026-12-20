@@ -10,6 +10,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -45,7 +46,21 @@ class AimOverlayService : Service() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         createChannel()
-        startForeground(1, buildNotification())
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    1,
+                    buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(1, buildNotification())
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground err", e)
+            stopSelf()
+            return
+        }
 
         overlay = AimCanvasView(this)
         val overlayParams = WindowManager.LayoutParams(
@@ -113,7 +128,11 @@ class AimOverlayService : Service() {
             Log.d(TAG, "resultCode=$rc data=${data != null} projection=${projection != null}")
             if (rc != -1 && data != null && projection == null) {
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projection = mgr.getMediaProjection(rc, data)
+                try {
+                    projection = mgr.getMediaProjection(rc, data)
+                } catch (e: Exception) {
+                    Log.e(TAG, "getMediaProjection err", e)
+                }
                 Log.d(TAG, "projection=${projection != null}")
                 if (projection != null) startCapture()
             }
@@ -161,10 +180,9 @@ class AimOverlayService : Service() {
 
                         if (captureEnabled) {
                             val res = CoinDetector.detect(bmp)
-                            val allCoins = res.coinsWhite + res.coinsBlack
+                            val allCoins = res.coinsWhite + res.coinsBlack + res.coinsBlue
                             var striker = res.striker
                             if (striker == null) {
-                                // fallback: posisi tengah-bawah papan
                                 striker = Vec2(w * 0.5f, h * 0.72f)
                                 Log.d(TAG, "striker fallback used")
                             } else {
@@ -213,4 +231,4 @@ class AimOverlayService : Service() {
     }
 }
 EOF
-echo "[part5 fixed]"
+echo "[part5 fixed v2]"

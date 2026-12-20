@@ -19,6 +19,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Write local.properties
+        run: echo "sdk.dir=/usr/local/lib/android/sdk" > local.properties
+
       - name: Generate project skeleton + source
         run: bash generate_project.sh
 

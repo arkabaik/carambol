@@ -41,6 +41,7 @@ class AimOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var captureThread: Thread? = null
     private var captureEnabled = true
+    private var overlayAdded = false
 
     override fun onCreate() {
         super.onCreate()
@@ -48,11 +49,7 @@ class AimOverlayService : Service() {
         createChannel()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    1,
-                    buildNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
+                startForeground(1, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             } else {
                 startForeground(1, buildNotification())
             }
@@ -61,7 +58,11 @@ class AimOverlayService : Service() {
             stopSelf()
             return
         }
+        Log.d(TAG, "service created, waiting for capture intent")
+    }
 
+    private fun ensureOverlay() {
+        if (overlayAdded) return
         overlay = AimCanvasView(this)
         val overlayParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -78,12 +79,18 @@ class AimOverlayService : Service() {
         )
         overlayParams.gravity = Gravity.TOP or Gravity.START
         wm.addView(overlay, overlayParams)
+        overlayAdded = true
         Log.d(TAG, "Overlay added")
 
-        addControlFab()
+        // Draw placeholder line immediately so user knows overlay is alive
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        overlay.update(emptyList(), Vec2(w * 0.5f, h * 0.72f), null,
+            listOf(Vec2(w * 0.5f, h * 0.72f), Vec2(w * 0.5f, h * 0.30f)))
     }
 
     private fun addControlFab() {
+        if (controlView != null) return
         val fab = View(this).apply {
             setBackgroundColor(android.graphics.Color.argb(200, 0, 180, 255))
         }
@@ -101,7 +108,6 @@ class AimOverlayService : Service() {
             gravity = Gravity.TOP or Gravity.END
             x = 16; y = 300
         }
-
         var initialY = 0; var initialTouchY = 0f
         fab.setOnTouchListener { _, ev ->
             when (ev.action) {
@@ -118,14 +124,17 @@ class AimOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        Log.d(TAG, "onStartCommand called")
+        Log.d(TAG, "onStartCommand called, intent=${intent != null}")
+        ensureOverlay()
+        addControlFab()
+
         if (intent != null) {
             val rc = intent.getIntExtra("resultCode", -1)
             val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 intent.getParcelableExtra("data", Intent::class.java)
             else
                 @Suppress("DEPRECATION") intent.getParcelableExtra("data")
-            Log.d(TAG, "resultCode=$rc data=${data != null} projection=${projection != null}")
+            Log.d(TAG, "rc=$rc data=${data != null} projection=${projection != null}")
             if (rc != -1 && data != null && projection == null) {
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 try {
@@ -176,7 +185,7 @@ class AimOverlayService : Service() {
                         img.close()
                         val bmp = if (bufW != w) Bitmap.createBitmap(bmpFull, 0, 0, w, h) else bmpFull
                         frameCount++
-                        if (frameCount % 5 == 0) Log.d(TAG, "frame #$frameCount ${bmp.width}x${bmp.height}")
+                        if (frameCount % 10 == 0) Log.d(TAG, "frame #$frameCount")
 
                         if (captureEnabled) {
                             val res = CoinDetector.detect(bmp)
@@ -184,15 +193,14 @@ class AimOverlayService : Service() {
                             var striker = res.striker
                             if (striker == null) {
                                 striker = Vec2(w * 0.5f, h * 0.72f)
-                                Log.d(TAG, "striker fallback used")
-                            } else {
-                                Log.d(TAG, "striker detected (${striker.x},${striker.y}) coins=${allCoins.size}")
                             }
                             val defaultAim = Vec2(striker.x, striker.y - 500f)
                             val target = CoinDetector.pickTarget(striker, defaultAim, allCoins)
                             val path = if (target != null) Geometry.predictPath(striker, target, res.board, 3)
                                        else listOf(striker, Vec2(striker.x, striker.y - 600f))
-                            handler.post { overlay.update(allCoins, striker, target, path) }
+                            handler.post {
+                                if (overlayAdded) overlay.update(allCoins, striker, target, path)
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -231,4 +239,4 @@ class AimOverlayService : Service() {
     }
 }
 EOF
-echo "[part5 fixed v2]"
+echo "[part5 fixed v3 — placeholder line + ensureOverlay]"

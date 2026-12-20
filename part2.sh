@@ -7,6 +7,7 @@ cat > app/src/main/AndroidManifest.xml <<'EOF'
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:allowBackup="true"
         android:label="Karma Predict"
@@ -84,4 +85,4 @@ cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
     <path android:fillColor="#0A0A0A" android:pathData="M54,42 L60,54 L54,66 L48,54 Z"/>
 </vector>
 EOF
-echo "[part2 done]"
+echo "[part2 fixed]"

@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -29,6 +30,7 @@ import android.view.WindowManager
 import kotlin.concurrent.thread
 
 class AimOverlayService : Service() {
+    private val TAG = "KarmaPredict"
     private lateinit var wm: WindowManager
     private lateinit var overlay: AimCanvasView
     private var controlView: View? = null
@@ -42,6 +44,7 @@ class AimOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        createChannel()
         startForeground(1, buildNotification())
 
         overlay = AimCanvasView(this)
@@ -60,6 +63,7 @@ class AimOverlayService : Service() {
         )
         overlayParams.gravity = Gravity.TOP or Gravity.START
         wm.addView(overlay, overlayParams)
+        Log.d(TAG, "Overlay added")
 
         addControlFab()
     }
@@ -99,16 +103,19 @@ class AimOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "onStartCommand called")
         if (intent != null) {
             val rc = intent.getIntExtra("resultCode", -1)
             val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
                 intent.getParcelableExtra("data", Intent::class.java)
             else
                 @Suppress("DEPRECATION") intent.getParcelableExtra("data")
+            Log.d(TAG, "resultCode=$rc data=${data != null} projection=${projection != null}")
             if (rc != -1 && data != null && projection == null) {
                 val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 projection = mgr.getMediaProjection(rc, data)
-                startCapture()
+                Log.d(TAG, "projection=${projection != null}")
+                if (projection != null) startCapture()
             }
         }
         return START_STICKY
@@ -119,10 +126,11 @@ class AimOverlayService : Service() {
         @Suppress("DEPRECATION")
         wm.defaultDisplay.getRealMetrics(metrics)
         val w = metrics.widthPixels; val h = metrics.heightPixels; val dpi = metrics.densityDpi
+        Log.d(TAG, "startCapture w=$w h=$h dpi=$dpi")
 
         reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         projection?.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() { reader?.close(); reader = null }
+            override fun onStop() { reader?.close(); reader = null; Log.d(TAG, "projection stopped") }
         }, handler)
 
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -131,32 +139,48 @@ class AimOverlayService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             reader?.surface, null, handler
         )
+        Log.d(TAG, "vd=${vd != null}")
 
         captureThread?.interrupt()
         captureThread = thread(name = "carrom-cap") {
+            var frameCount = 0
             while (!Thread.currentThread().isInterrupted) {
                 try {
                     val img = reader?.acquireLatestImage()
                     if (img != null) {
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        bmp.copyPixelsFromBuffer(img.planes[0].buffer)
+                        val plane = img.planes[0]
+                        val rowStride = plane.rowStride
+                        val pixelStride = plane.pixelStride
+                        val bufW = rowStride / pixelStride
+                        val bmpFull = Bitmap.createBitmap(bufW, h, Bitmap.Config.ARGB_8888)
+                        bmpFull.copyPixelsFromBuffer(plane.buffer)
                         img.close()
+                        val bmp = if (bufW != w) Bitmap.createBitmap(bmpFull, 0, 0, w, h) else bmpFull
+                        frameCount++
+                        if (frameCount % 5 == 0) Log.d(TAG, "frame #$frameCount ${bmp.width}x${bmp.height}")
+
                         if (captureEnabled) {
                             val res = CoinDetector.detect(bmp)
-                            val striker = res.striker
-                            if (striker != null) {
-                                val defaultAim = Vec2(striker.x, striker.y - 500f)
-                                val allCoins = res.coinsWhite + res.coinsBlack
-                                val target = CoinDetector.pickTarget(striker, defaultAim, allCoins)
-                                val path = if (target != null) Geometry.predictPath(striker, target, res.board, 3) else emptyList()
-                                handler.post { overlay.update(allCoins, striker, target, path) }
+                            val allCoins = res.coinsWhite + res.coinsBlack
+                            var striker = res.striker
+                            if (striker == null) {
+                                // fallback: posisi tengah-bawah papan
+                                striker = Vec2(w * 0.5f, h * 0.72f)
+                                Log.d(TAG, "striker fallback used")
+                            } else {
+                                Log.d(TAG, "striker detected (${striker.x},${striker.y}) coins=${allCoins.size}")
                             }
+                            val defaultAim = Vec2(striker.x, striker.y - 500f)
+                            val target = CoinDetector.pickTarget(striker, defaultAim, allCoins)
+                            val path = if (target != null) Geometry.predictPath(striker, target, res.board, 3)
+                                       else listOf(striker, Vec2(striker.x, striker.y - 600f))
+                            handler.post { overlay.update(allCoins, striker, target, path) }
                         }
                     }
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.e(TAG, "capture err", e)
                 }
-                Thread.sleep(500)
+                Thread.sleep(300)
             }
         }
     }
@@ -173,17 +197,20 @@ class AimOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun buildNotification(): Notification {
-        val chId = "aim_ch"
+    private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(chId, "Karma Predict", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel("aim_ch", "Karma Predict", NotificationManager.IMPORTANCE_LOW))
         }
-        return Notification.Builder(this, chId)
+    }
+
+    private fun buildNotification(): Notification {
+        return Notification.Builder(this, "aim_ch")
             .setContentTitle("Karma Predict aktif")
+            .setContentText("Overlay jalan — buka Carrom Pool")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
     }
 }
 EOF
-echo "[part5 done]"
+echo "[part5 fixed]"
